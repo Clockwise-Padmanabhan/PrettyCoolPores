@@ -72,5 +72,26 @@ Scripts: `Figure1_2024_12_03.R`, `Figure2_2024_12_03.R`, `Figure3_2024_12_04.R`,
 Tool: [FLAIR predict productivity](https://flair.readthedocs.io/en/latest/). Script: `prodc.sh`
 Makes an extended GTF, converts it to BED12 and runs FLAIR's productivity prediction. Needs FLAIR, `gtftogenepred` and `genepredtobed`, installed or in an environment. Installing all three together in one environment was problematic, so the commands can be run separately to get the same results.
 
+### [R1] Transcript structure plots for selected genes
+script: [revision_plots_structureZoom.R]
+Plots the exon structure of selected transcripts of a gene from the transcriptome GTF.
 
+Input: `results/FLAIR_2024-09-11/transcriptome_productivity.sorted.gtf`.
+
+The plots are made with the function `plot_gene_transcripts()`, which is called once per gene at the end of the script. It takes the gene name, the transcript IDs (`tx_all`), the strand and the coordinates of a region to highlight (`start`/`end`, and optionally `start2`/`end2`).
+Output in `Manuscript_figures_revision<date>/`:
+* `<GeneName>_gene.png`: exons, CDS and introns of the selected transcripts, with the highlighted region in purple
+* `<GeneName>_gene_zoom.png`: the same plot zoomed on the first exons, with the distance between the transcripts in nt
+
+ ### [R2] Phase and amplitude variation between transcripts of a gene
+script: [revision_standardSD.R]
+Compares the circadian phase and amplitude of the transcripts of the same gene.
+
+Input: `results/lists/circadian_analysis.txt` (table of the circadian analysis of transcripts).
+
+* Keeps genes with at least one rhythmic transcript (gene FDR < 0.05) and counts, per gene, the number of transcripts, the number of rhythmic transcripts (transcript FDR < 0.05) and whether all of them are rhythmic.
+* Calculates the standard deviation of the phase (linear and circular) and of the amplitude across the transcripts of each gene.
+* For genes with more than one transcript, plots the number of genes with all transcripts rhythmic vs not all, and histograms of the phase and amplitude standard deviations for each group.
+
+Output: `circ_plot*.svg` figures in `Manuscript_figures_revision<date>/`. 
 **Note**: Scripts to be run from the script folder as most follow relative paths for uploading files 
