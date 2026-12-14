@@ -5,7 +5,7 @@ This repository includes code used for bioinformatics analysis and figures for p
     Bioarchive link: https://www.biorxiv.org/content/10.1101/2024.12.23.630108v1 
 
 **PrettyCoolPores**    
-The following scripts use the result obtained from flair transcriptome generation and salmon quantification, (earlier scripts: https://box.hu-berlin.de/d/1075d20d42334f5e916c/?p=%2Fscripts&mode=list ). Alignment done on mm39 mouse genome. Result folders used as input are: FLAIR: FLAIR_2024-09-11, salmon: salmon_2024-09-25. 
+The following scripts use the result obtained from flair transcriptome generation and salmon quantification, (earlier scripts: https://box.hu-berlin.de/d/1075d20d42334f5e916c/?p=%2Fscripts&mode=list). Alignment done on mm39 mouse genome. Result folders used as input are: FLAIR: FLAIR_2024-09-11, salmon: salmon_2024-09-25. 
 # Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape
 
 Code for the bioinformatics analysis and figures of the project "Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape".
@@ -25,7 +25,7 @@ General notes: run scripts from the script folder, since most use relative paths
 
 ## Data
 
-- Raw reads and Salmon quantification files: GEO 
+- Raw reads and Salmon quantification files: GEO dataset: GSE284114 
 - Transcriptome (GTF) and PSI tables:
 
 ## Part A. Transcriptome generation and quantification
@@ -65,15 +65,15 @@ Tool: [SUPPA](https://github.com/comprna/SUPPA). Script: `diff_suppa.sh`
 Takes the expression, makes the `.ioe` files and calculates PSI. **ΔPSI = KO − WT**, so a positive ΔPSI means higher inclusion in KO. dPSI is saved as `.dpsi.temp`. This is not an issue (it relates to relative/absolute paths in SUPPA, see the SUPPA issues page).
 
 ### 7. Downstream analysis and figure generation
-Scripts: `Figure1_2024_12_03.R`, `Figure2_2024_12_03.R`, `Figure3_2024_12_04.R`, `fig4_1_2024_12_04`, `fig4_2_2024_12_04`, `Figure5_2024_12_04`
+Scripts: `Figure1_2026_12_14.R`, `Figure2_2026_12_14.R`, `Figure3_2026_12_14.R`, `fig4_1_2026_12_14`, `fig4_2_2026_12_14`, `Figure5_2026_12_14`
 
 
 ### 8. Productivity per transcript
-Tool: [FLAIR predict productivity](https://flair.readthedocs.io/en/latest/). Script: `prodc.sh`
+Tool: FLAIR predict productivity command (https://flair.readthedocs.io/en/latest/). Script: `prodc.sh`
 Makes an extended GTF, converts it to BED12 and runs FLAIR's productivity prediction. Needs FLAIR, `gtftogenepred` and `genepredtobed`, installed or in an environment. Installing all three together in one environment was problematic, so the commands can be run separately to get the same results.
 
 ### [R1] Transcript structure plots for selected genes
-script: [revision_plots_structureZoom.R]
+script: revision_plots_structureZoom.R
 Plots the exon structure of selected transcripts of a gene from the transcriptome GTF.
 
 Input: `results/FLAIR_2024-09-11/transcriptome_productivity.sorted.gtf`.
@@ -84,7 +84,7 @@ Output in `Manuscript_figures_revision<date>/`:
 * `<GeneName>_gene_zoom.png`: the same plot zoomed on the first exons, with the distance between the transcripts in nt
 
  ### [R2] Phase and amplitude variation between transcripts of a gene
-script: [revision_standardSD.R]
+script: revision_standardSD.R
 Compares the circadian phase and amplitude of the transcripts of the same gene.
 
 Input: `results/lists/circadian_analysis.txt` (table of the circadian analysis of transcripts).
@@ -94,4 +94,5 @@ Input: `results/lists/circadian_analysis.txt` (table of the circadian analysis o
 * For genes with more than one transcript, plots the number of genes with all transcripts rhythmic vs not all, and histograms of the phase and amplitude standard deviations for each group.
 
 Output: `circ_plot*.svg` figures in `Manuscript_figures_revision<date>/`. 
-**Note**: Scripts to be run from the script folder as most follow relative paths for uploading files 
+
+**Note**: Scripts to be run from the script folder as most follow relative paths for loading files 
