@@ -1,3 +1,4 @@
+
 ## PrettyCoolPores
 This repository includes code used for bioinformatics analysis and figures for project :
     **"Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape"**  
@@ -5,43 +6,71 @@ This repository includes code used for bioinformatics analysis and figures for p
 
 **PrettyCoolPores**    
 The following scripts use the result obtained from flair transcriptome generation and salmon quantification, (earlier scripts: https://box.hu-berlin.de/d/1075d20d42334f5e916c/?p=%2Fscripts&mode=list ). Alignment done on mm39 mouse genome. Result folders used as input are: FLAIR: FLAIR_2024-09-11, salmon: salmon_2024-09-25. 
+# Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape
+
+Code for the bioinformatics analysis and figures of the project "Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape".
+bioRxiv: https://www.biorxiv.org/content/10.1101/2024.12.23.630108v1 
+
+## Overview
+
+```
+GEO reads -> 1. align + correct -> 2. collapse -> 3. quantify
+          -> 4. abundance -> 5. SUPPA events + PSI -> 6. differential splicing
+          -> 7. figures (and 8. productivity)
+```
+
+Steps 1-3 build the transcriptome and quantify it (FLAIR + Salmon). Steps 4-8 are the downstream analysis. Alignment was done on the mm39 mouse genome. Result folders used as input: FLAIR `FLAIR_2024-09-11`, Salmon `salmon_2024-09-25`.
+
+General notes: run scripts from the script folder, since most use relative paths. Update `path/for/suppa` and `path/for/FLAIR` to your own run. All R packages are loaded within the scripts.
+
+## Data
+
+- Raw reads and Salmon quantification files: GEO 
+- Transcriptome (GTF) and PSI tables:
+
+## Part A. Transcriptome generation and quantification
+
+SGE cluster scripts (the `#$` lines are SGE directives). Edit the paths at the top of each script and run in order.
+
+**Requirements:** FLAIR, minimap2, samtools, bedtools, Salmon, gffread. Reference files in `raw_data/`: genome FASTA, Ensembl GTF, chromosome sizes.
+
+**Raw reads.** Arrange the reads from GEO as one FASTQ per sample in `raw_data/batch_1/` and `raw_data/batch_2/`. The sample name is the first two `_`-separated fields of the file name (`CT<time>_<rep>_...fq` for WT, `KO<time>_<rep>_...fq` for Per KO). `[copy_raw_data.sh]` shows how we collected the files on our cluster (internal paths, for documentation only).
+
+**Raw reads.** Arrange the reads from GEO as one FASTQ per sample in `raw_data/batch_1/` and `raw_data/batch_2/`. The sample name is the first two `_`-separated fields of the file name (`CT<time>_<rep>_...fq` for WT, `KO<time>_<rep>_...fq` for Per KO). `[copy_raw_data.sh]` shows how we collected the files on our cluster (internal paths, for documentation only).
+
+### 1. Align and correct: `[align_correct.sh]`
+Aligns each sample to the genome (`flair align --nvrna`) and corrects splice junctions with the reference annotation (`flair correct`). Array job, one task per batch.
+Output: `<sample>_flair.corrected.bed/.psl`.
+
+### 2. Build the extended transcriptome: `[collapse.sh]`
+Combines the corrected junctions of all samples and collapses the reads into isoforms (`flair collapse`, `--support 20 --filter nosubset --stringent`). Novel isoforms are added to the Ensembl GTF with `gffread`.
+Output: `transcriptome_ext.gtf`, `transcriptome_ext.fa`.
+
+### 3. Quantify: `[quantify.sh]`
+Maps each sample's reads to the extended transcriptome (minimap2 `-ax map-ont -p 0.99 -N 100`) and quantifies with Salmon (`--ont -l A`). Array job, one task per batch.
+Output: `quant_<sample>/quant_<sample>.sf` (also in GEO).
+
+## Part B. Splicing analysis and figures
 
 **1. Abundance of expressed transcripts per sample**  
-script: abundance for suppa.R  
-This R script needs:  
-* transcriptome .gtf file,salmon/quantification .sf 
-* files to generate three abundance no batch no log files that will be used to: Run suppa & differential suppa
+Script: `abundance for suppa.R`
+Needs the transcriptome `.gtf` and the Salmon `.sf` files. Generates the three abundance (no batch effect, no log) files used to run SUPPA and differential SUPPA.
 
-**2. Generation/identification of alternative splicing events in the dataset and their quantification per sample.**   
-Tool used: https://github.com/comprna/SUPPA  
-script: run_suppa.sh  
-Script that runs suppa taking the transcriptome and abundance per transcript to generate alternative splicing events and their quanitfication psi files.
-- ioe files
-- psi files
-- ...
+### 5. Alternative splicing events and PSI per sample
+Tool: [SUPPA](https://github.com/comprna/SUPPA). Script: `run_suppa.sh`
+Takes the transcriptome and the abundance per transcript, generates the alternative splicing events (`.ioe` files) and their PSI values per sample (`.psi` files).
 
-**3. Downstream analysis and figure generation**   
-scripts:Figure1_2024_12_03.R,   
-        Figure2_2024_12_03.R,   
-        Figure3_2024_12_04,   
-        fig4_1_2024_12_04,  
-        fig4_2_2024_12_04,  
-        Figure5_2024_12_04, 
-Need to update path/for/suppa & path/for/FLAIR as per your run dat. All packages used are being loaded within the script.  
+### 6. Differential splicing (KO vs WT, CT20)
+Tool: [SUPPA](https://github.com/comprna/SUPPA). Script: `diff_suppa.sh`
+Takes the expression, makes the `.ioe` files and calculates PSI. **ΔPSI = KO − WT**, so a positive ΔPSI means higher inclusion in KO. dPSI is saved as `.dpsi.temp`. This is not an issue (it relates to relative/absolute paths in SUPPA, see the SUPPA issues page).
 
-**4. Differential splicing using suppa**  
-Tool used: https://github.com/comprna/SUPPA  
-script: diff_suppa.sh  
-To do differential splicing analysis b/w CT 20 of KO and WT  
-    1.Takes expression and makes ioe files  
-    2.Calculates psi  
-    dpsi saved as .dpsi.temp but its not an issues and more for relative abosulte path in the codes for suppa. Discussed in their   gitlab issues if someone wants to change
+### 7. Downstream analysis and figure generation
+Scripts: `Figure1_2024_12_03.R`, `Figure2_2024_12_03.R`, `Figure3_2024_12_04.R`, `fig4_1_2024_12_04`, `fig4_2_2024_12_04`, `Figure5_2024_12_04`
 
 
-**5. For productivity per transcripts**  
-tool used: FLAIR (predict productivity) https://flair.readthedocs.io/en/latest/  
-script: prodc.sh  
-makes extended gtf file, changes it to bed12 and to run predict productivity in flair. Needs flair, gtftogenepred and genepredtobed installed or in an environemnt. It might need to be run with some changes because there was a problem installing three of the tools together in one envs. Can be run as separate command sto get the same results.  
+### 8. Productivity per transcript
+Tool: [FLAIR predict productivity](https://flair.readthedocs.io/en/latest/). Script: `prodc.sh`
+Makes an extended GTF, converts it to BED12 and runs FLAIR's productivity prediction. Needs FLAIR, `gtftogenepred` and `genepredtobed`, installed or in an environment. Installing all three together in one environment was problematic, so the commands can be run separately to get the same results.
 
-**Note**: Scripts to be run from the script folder as most follow relative paths for uploading files  
-> For detailed author contributions, please contact lead contact 
+
+**Note**: Scripts to be run from the script folder as most follow relative paths for uploading files 
