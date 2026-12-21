@@ -1,11 +1,3 @@
-
-## PrettyCoolPores
-This repository includes code used for bioinformatics analysis and figures for project :
-    **"Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape"**  
-    Bioarchive link: https://www.biorxiv.org/content/10.1101/2024.12.23.630108v1 
-
-**PrettyCoolPores**    
-The following scripts use the result obtained from flair transcriptome generation and salmon quantification, (earlier scripts: https://box.hu-berlin.de/d/1075d20d42334f5e916c/?p=%2Fscripts&mode=list). Alignment done on mm39 mouse genome. Result folders used as input are: FLAIR: FLAIR_2024-09-11, salmon: salmon_2024-09-25. 
 # Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape
 
 Code for the bioinformatics analysis and figures of the project "Circadian PERIOD proteins sculpt the mammalian alternative splicing landscape".
@@ -19,14 +11,14 @@ GEO reads -> 1. align + correct -> 2. collapse -> 3. quantify
           -> 7. figures (and 8. productivity)
 ```
 
-Steps 1-3 build the transcriptome and quantify it (FLAIR + Salmon). Steps 4-8 are the downstream analysis. Alignment was done on the mm39 mouse genome. Result folders used as input: FLAIR `FLAIR_2024-09-11`, Salmon `salmon_2024-09-25`.
+Steps 1-3 build the transcriptome and quantify it (FLAIR + Salmon). Steps 4-8 are the downstream analysis. Alignment was done on the mm39 mouse genome.
 
 General notes: run scripts from the script folder, since most use relative paths. Update `path/for/suppa` and `path/for/FLAIR` to your own run. All R packages are loaded within the scripts.
 
 ## Data
 
 - Raw reads and Salmon quantification files: GEO dataset: GSE284114 
-- Transcriptome (GTF) and PSI tables:
+- Transcriptome (GTF) and PSI tables: https://doi.org/10.5281/zenodo.25231932
 
 ## Part A. Transcriptome generation and quantification
 
