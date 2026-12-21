@@ -754,26 +754,6 @@ GO_entropy_distribution <- ggplot(G0_df_entropy_table, aes(x=median_entropy)) +
   ylab("fraction") +
   ggtitle(label = "Distribution of entropy per GO family")
 
-# calculate rhythmicity of median entropy of each GO
-G0_entropy_circadian_df <- G0_df_entropy %>%
-  group_by(time, GO) %>%
-  mutate(median_GO_time = median(entropy)) %>%
-  ungroup() %>%
-  mutate(inphase = cos(2*pi*time/24),
-         outphase = sin(2*pi*time/24)) %>% 
-  dplyr::select(c(GO_domain, GO, time, median_GO_time, inphase, outphase)) %>%
-  nest_by(GO) %>%
-  mutate(glm_pval = anova(glm(median_GO_time~inphase + outphase, data = data), glm(median_GO_time~1, data = data) , test = "LRT")[2,5]) %>%
-  collect() %>%
-  unnest(c(data)) %>%
-  ungroup %>%
-  distinct() %>%
-  group_by(GO) %>%
-  mutate(padj = p.adjust(glm_pval),
-         amplitude=max(median_GO_time)-min(median_GO_time),
-         r_amp = amplitude/mean(median_GO_time)) %>%
-  ungroup()
-
 ######
 interesting <- c("All",
                  "regulation of RNA splicing",
@@ -968,53 +948,136 @@ Fig3A <- dplyr::select(GO_df_filtered, c("GO", "nb_genes")) %>%
   scale_fill_gradient2(low="#822d30", high="#434299", midpoint = log2(17))
 
 #####unrolled
-interesting <- c("All","cell morphogenesis",
-                 "RNA polymerase II transcription regulator complex","RNA splicing","cholesterol binding",
-                 "peptidyl-serine phosphorylation",
-                 "positive regulation of cell growth",
-                 "cell cycle",
-                 "pheromone binding", 
-                 "odorant binding",
-                 "mitochondrion organization","insulin receptor signaling pathway",
-                 "cellular response to insulin stimulus",
-                 "cholesterol metabolic process", 
-                 "glucose homeostasis", 
-                 "cell morphogenesis")
+# median gene entropy per GO term, bootstrap CI and permutation test against random gene sets matched for events per gene
+set.seed(20261220)
+gene_entropy <- entropy_df %>%
+  group_by(geneID) %>%
+  summarize(entropy = mean(entropy)) %>%
+  left_join(count(distinct(psi_data, geneID, eventID), geneID, name = "n_events"), by = "geneID") %>%
+  mutate(stratum = cut(n_events, c(0, 1, 2, 3, 5, 9, Inf)))
+entropy_vec <- setNames(gene_entropy$entropy, gene_entropy$geneID)
+strata_genes <- split(gene_entropy$geneID, gene_entropy$stratum)
 
-Fig3A <- dplyr::select(GO_df_filtered, c("GO", "nb_genes")) %>%
-  distinct() %>%
-  left_join(G0_df_entropy_table, ., by='GO', keep=FALSE) %>%
-  #filter(median_entropy > 90 | median_entropy < 10) %>%
-  filter(GO  %in% interesting) %>%
-  filter(!GO %in% c("molecular_function", "cellular_component", "biological_process")) %>%
-  mutate(
-         GO = str_replace(GO, "tumor", "tumor\n"),
-         GO = str_replace(GO, "peptidyl", "peptidyl\n"),
-         #GO = str_replace(GO, "ion", "ion\n"),
-         #GO = str_replace(GO, "receptor", "receptor\n"),
-         #GO = str_replace(GO, "phosphorylation", "\nphosphorylation"),
-         #GO = str_replace(GO, "assembly", "\nassembly"),
-         #GO = str_replace(GO, "recombination", "\nrecombination"),
-         #GO = str_replace(GO, "exosome", "\nexosome"),
-         #GO = str_replace(GO, "processing", "\nprocessing"),
-         #GO = str_replace(GO, "kinase B", "kinase B\n"),
-         #GO = str_replace(GO, "ion", "ion\n"),
-         GO = str_replace(GO, ",", ",\n")) 
-         
-Fig3A_plot<- Fig3A %>% mutate(entropy_by_gene= median_entropy/nb_genes) %>%
-  ggplot(aes(x=entropy_by_gene,  y=GO)) +
-  geom_bar(stat='identity', color="black", fill="#165488", width=0.6) +
-  #coord_polar() +
-  #ylim(-5,20) +
-  theme_classic() +
-  xlab("Relative entropy(GO median entopy/nb_genes)") +
-  theme(plot.margin = margin(t = 5, r = 25, b = 5, l = 5)) 
-  #theme(axis.line = element_blank(), axis.title=element_blank(), axis.text.y=element_blank(), axis.text.x=element_blank(), axis.ticks=element_blank(), plot.margin = unit(rep(-1,4), "cm"), legend.position="none") +
-  #geom_text(data=label_data, aes(x=GO, y=ypos, label=GO, hjust=hjust, vjust=vjust), color="black", size=2.5, inherit.aes = FALSE ) +
-  #scale_fill_gradient2(low="#822d30", high="#434299", midpoint = 0.5 ) #+ 
-  #theme(axis.text. =element_text(angle = 90, vjust = 0.5, hjust=1))
+boot_ci <- function(x) quantile(replicate(2000, median(sample(x, replace = TRUE))), c(0.025, 0.975), names = FALSE)
+perm_pval <- function(null, obs) min(1, (2 * min(sum(null >= obs), sum(null <= obs)) + 1) / (length(null) + 1))
 
-ggsave(paste(fig_dir,"/entropy_unrolled.svg",sep=""), plot=Fig3A_plot, width=7, height = 5, limitsize= FALSE) 
+GO_entropy_stats <- data.frame()
+for (i in list_GO_min){
+  go_rows <- filter(GO_df, GO_term_name == i)
+  genes <- intersect(unique(go_rows$ensembl_gene_id), gene_entropy$geneID)
+  comp <- table(gene_entropy$stratum[match(genes, gene_entropy$geneID)])
+  comp <- comp[comp > 0]
+  null_events <- replicate(5000, median(entropy_vec[unlist(mapply(function(s, k) sample(strata_genes[[s]], k), names(comp), comp, SIMPLIFY = FALSE))]))
+  ci <- boot_ci(entropy_vec[genes])
+  GO_entropy_stats <- rbind(GO_entropy_stats, data.frame(
+    GO_ID = paste(sort(unique(go_rows$GO_term_accession)), collapse = ";"),
+    GO_term = i,
+    GO_domain = paste(sort(unique(go_rows$GO_domain)), collapse = ";"),
+    n_genes = length(genes),
+    median_entropy = median(entropy_vec[genes]),
+    CI95_low = ci[1], CI95_high = ci[2],
+    mean_entropy = mean(entropy_vec[genes]),
+    frac_genes_zero_entropy = mean(entropy_vec[genes] < 1e-6),
+    median_events_per_gene = median(gene_entropy$n_events[match(genes, gene_entropy$geneID)]),
+    p_perm = perm_pval(null_events, median(entropy_vec[genes]))))
+}
+
+ci <- boot_ci(entropy_vec)
+GO_entropy_stats <- GO_entropy_stats %>%
+  mutate(diff_from_all = median_entropy - median(entropy_vec),
+         q_BH = p.adjust(p_perm, "BH"),
+         significant = q_BH < 0.05,
+         direction = ifelse(diff_from_all > 0, "higher than all", "lower than all")) %>%
+  arrange(q_BH, desc(abs(diff_from_all))) %>%
+  bind_rows(data.frame(GO_term = "All genes", GO_domain = "All", n_genes = length(entropy_vec),
+                       median_entropy = median(entropy_vec), CI95_low = ci[1], CI95_high = ci[2],
+                       mean_entropy = mean(entropy_vec), frac_genes_zero_entropy = mean(entropy_vec < 1e-6),
+                       median_events_per_gene = median(gene_entropy$n_events), diff_from_all = 0, direction = "reference"), .) %>%
+  dplyr::select(GO_ID, GO_term, GO_domain, n_genes, median_entropy, CI95_low, CI95_high, diff_from_all,
+                mean_entropy, frac_genes_zero_entropy, median_events_per_gene, p_perm, q_BH, significant, direction)
+
+write.table(GO_entropy_stats, "../lists/3_GO_entropy_supp_table.txt", quote = FALSE, sep = "\t", col.names = TRUE, row.names = FALSE, na = "")
+
+interesting <- c("All genes",
+                 "mitochondrial membrane", "fatty acid metabolic process", "steroid metabolic process", "peroxisome",
+                 "iron ion binding", "mitochondrial matrix",
+                 "cell projection", "guanyl-nucleotide exchange factor activity",
+                 "RNA polymerase II cis-regulatory region sequence-specific DNA binding", "cilium", "DNA binding")
+
+Fig3A <- filter(GO_entropy_stats, GO_term %in% interesting) %>%
+  mutate(group = ifelse(GO_term == "All genes", "All genes", ifelse(diff_from_all > 0, "Higher than all", "Lower than all")),
+         GO = paste(str_wrap(str_replace(paste0(toupper(substr(GO_term, 1, 1)), substring(GO_term, 2)), "RNA polymerase II", "Pol II"), 40), " (", n_genes, ")", sep=""))
+
+Fig3A_plot <- ggplot(Fig3A, aes(x=median_entropy, y=reorder(GO, median_entropy), fill=group)) +
+  annotate("rect", xmin = ci[1], xmax = ci[2], ymin = -Inf, ymax = Inf, fill = "grey85") +
+  geom_vline(xintercept = median(entropy_vec), linetype = "dashed") +
+  geom_bar(stat='identity', color="black", width=0.6) +
+  geom_errorbarh(aes(xmin = CI95_low, xmax = CI95_high), height = 0.3) +
+  scale_fill_manual(values = c("All genes" = "grey60", "Higher than all" = "#0072B2", "Lower than all" = "#D55E00")) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.08))) +
+  theme_classic(base_size = 10, base_family = "Arial") +
+  xlab("Median gene splicing entropy in GO term (95% bootstrap CI)") +
+  theme(axis.title.y = element_blank(), axis.text = element_text(colour = "black"), legend.position = "none")
+
+# GO entropy over time: gene entropy per sample, median per GO term per sample (12 samples), quasibinomial rhythm test
+psi_sample <- map(list.files(path = paste(suppa_path, "/", sep=""), pattern = ".psi", full.names = TRUE), function(f) read.delim(f, row.names = 1) %>% rownames_to_column(var = "eventID")) %>%
+  bind_rows %>%
+  filter(if_all(starts_with("CT"), ~ !is.na(.))) %>%
+  pivot_longer(starts_with("CT"), names_to = "sample", values_to = "psi") %>%
+  mutate(time = as.numeric(str_extract(sample, "^CT(\\d+)_", group=1))) %>%
+  separate_wider_delim(eventID, names = c("geneID","eventID"), delim = ";") %>%
+  group_by(geneID, sample, time) %>%
+  summarize(entropy = mean(binary_entropy(psi)), .groups = "drop")
+
+GO_time_df <- filter(GO_df, GO_term_name %in% list_GO_min) %>%
+  distinct(GO = GO_term_name, geneID = ensembl_gene_id) %>%
+  bind_rows(data.frame(GO = "All genes", geneID = unique(psi_sample$geneID))) %>%
+  inner_join(psi_sample, by = "geneID", relationship = "many-to-many") %>%
+  group_by(GO, sample, time) %>%
+  summarize(median_entropy = median(entropy), .groups = "drop") %>%
+  mutate(inphase = cos(2*pi*time/24),
+         outphase = sin(2*pi*time/24))
+
+GO_time_rhythm <- GO_time_df %>%
+  nest_by(GO) %>%
+  mutate(testable = any(data$median_entropy > 0),
+         fit = list(glm(median_entropy ~ inphase + outphase, family = quasibinomial, data = data)),
+         p_value = if (testable) anova(glm(median_entropy ~ 1, family = quasibinomial, data = data), fit, test = "F")[2, 6] else NA,
+         phase = (atan2(coef(fit)[3], coef(fit)[2]) %% (2*pi)) * 12/pi,
+         rel_amplitude = diff(range(fitted(fit))) / mean(data$median_entropy))
+
+GO_time_rhythm_table <- GO_time_rhythm %>%
+  dplyr::select(GO, p_value, phase, rel_amplitude) %>%
+  ungroup() %>%
+  mutate(q_BH = ifelse(GO == "All genes", NA, p.adjust(ifelse(GO == "All genes", NA, p_value), "BH"))) %>%
+  arrange(p_value)
+
+write.table(GO_time_rhythm_table, "../lists/3_GO_entropy_rhythm_supp_table.txt", quote = FALSE, sep = "\t", col.names = TRUE, row.names = FALSE, na = "")
+
+interesting_3B <- c("cholesterol homeostasis", "adaptive immune response", "RNA splicing", "fatty acid metabolic process",
+                    "methylated histone binding", "protein localization to plasma membrane", "intracellular protein transport", "autophagy", "All genes")
+Fig3B_colors <- setNames(c("#E69F00", "#56B4E9", "#009E73", "#0072B2", "#D55E00", "#CC79A7", "#999933", "#882255", "#000000"), interesting_3B)
+
+Fig3B_curves <- filter(GO_time_rhythm, GO %in% interesting_3B) %>%
+  reframe(time = seq(0, 24, 0.25),
+          median_entropy = predict(fit, newdata = data.frame(inphase = cos(2*pi*seq(0, 24, 0.25)/24), outphase = sin(2*pi*seq(0, 24, 0.25)/24)), type = "response"))
+
+Fig3B_labels <- filter(Fig3B_curves, time == 24) %>%
+  mutate(label = str_wrap(paste0(toupper(substr(GO, 1, 1)), substring(GO, 2)), 20))
+
+Fig3Bb <- filter(GO_time_df, GO %in% interesting_3B) %>%
+  ggplot(aes(x=time, y=median_entropy, group=GO, col=GO)) +
+  geom_point(size = 0.8, alpha = 0.3) +
+  geom_line(data = Fig3B_curves) +
+  ggrepel::geom_text_repel(data = Fig3B_labels, aes(label = label), hjust = 0, direction = "y", nudge_x = 1.5, xlim = c(25.5, NA),
+                           size = 2.85, family = "Arial", segment.size = 0.2, min.segment.length = 0) +
+  annotate("segment", x = 0, xend = 24, y = -Inf, yend = -Inf) +
+  scale_color_manual(values = Fig3B_colors) +
+  scale_x_continuous(breaks = c(0, 4, 8, 12, 16, 20, 24), limits = c(0, 34), expand = c(0.01, 0)) +
+  ylab("Median gene splicing entropy in GO term") +
+  theme_classic(base_size = 12, base_family = "Arial") +
+  theme(legend.position = "none", axis.text = element_text(colour = "black"), axis.line.x = element_blank(), axis.title.x = element_text(hjust = 0.35)) +
+  xlab("Time (CT)")
 
 dplyr::select(GO_df_filtered, c("GO", "nb_genes")) %>%
   distinct() %>%
@@ -1042,13 +1105,13 @@ Fig3A_all <- dplyr::select(GO_df_filtered, c("GO", "nb_genes")) %>%
     #GO = str_replace(GO, "ion", "ion\n"),
     GO = str_replace(GO, ",", ",\n")) 
 
-Fig3A_plot_all<- Fig3A_all %>% mutate(entropy_by_gene= median_entropy/nb_genes) %>%
-  ggplot(aes(x=entropy_by_gene,  y=GO)) +
+Fig3A_plot_all<- Fig3A_all %>%
+  ggplot(aes(x=median_entropy,  y=GO)) +
   geom_bar(stat='identity', color="black", fill="#165488", width=0.6) +
   #coord_polar() +
   #ylim(-5,20) +
   theme_classic() +
-  xlab("Relative entropy(GO median entopy/nb_genes)")
+  xlab("Median splicing entropy per GO term")
 #theme(axis.line = element_blank(), axis.title=element_blank(), axis.text.y=element_blank(), axis.text.x=element_blank(), axis.ticks=element_blank(), plot.margin = unit(rep(-1,4), "cm"), legend.position="none") +
 #geom_text(data=label_data, aes(x=GO, y=ypos, label=GO, hjust=hjust, vjust=vjust), color="black", size=2.5, inherit.aes = FALSE ) +
 #scale_fill_gradient2(low="#822d30", high="#434299", midpoint = 0.5 ) #+ 
@@ -1287,9 +1350,9 @@ abundance_no_batch_effect %>%
 
 ggsave(paste(fig_dir,"/3_rythmic_cycling_events.svg",sep=""), plot=Fig3D, width=3, height = 2)
 ggsave(paste(fig_dir,"/3_cycling_AS.svg",sep=""), plot=Fig3E, width=4, height = 2.5)
-ggsave(paste(fig_dir,"/3_GO_entropy.svg",sep=""), plot=Fig3A_plot, width=7, height = 3)
+ggsave(paste(fig_dir,"/3_GO_entropy.svg",sep=""), plot=Fig3A_plot, width=6, height = 4.5)
 ggsave(paste(fig_dir,"/3_entropy_R_NR.svg",sep=""), plot=Fig3C, width=2.5, height = 3)
-ggsave(paste(fig_dir,"/3_Fig3Bb_withglucose.svg",sep=""), plot=Fig3Bb, width=5, height = 3.5)
+ggsave(paste(fig_dir,"/3_Fig3Bb_withglucose.svg",sep=""), plot=Fig3Bb, width=5, height = 4.5)
 ggsave(paste(fig_dir,"/3_venn2.svg",sep=""), plot=venn_rR, width=2.5, height = 3.5)
 
 #############################
@@ -1531,7 +1594,7 @@ ggsave(paste(fig_dir,"/3_correlation_entropy_expr_GO.svg",sep=""), plot=correlat
 ggsave(paste(fig_dir,"3_venn_exp_splicing.svg",sep=""), plot=venn_expr_splicing, width=4, height = 3)
 ggsave(paste(fig_dir,"/3_overall_entropy.svg",sep=""), plot=Overall_entropy, width=4, height = 3)
 ggsave(paste(fig_dir,"/3_phosphoproteome.svg",sep=""), plot=Fig3G, width=5, height = 5)
-ggsave(paste(fig_dir,"/3_entropy_cycling_normlaised.svg",sep=""), plot=Fig3Bb, width=3.5, height = 3)
+ggsave(paste(fig_dir,"/3_entropy_cycling_normlaised.svg",sep=""), plot=Fig3Bb, width=5, height = 4.5)
 
 ###gathering and saving
 

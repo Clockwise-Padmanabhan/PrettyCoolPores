@@ -1418,148 +1418,105 @@ G0_df_entropy_2 <- GO_df_filtered %>%
   mutate(del_entropy = KO - WT)                          # per-gene difference 
 
 ############################################################
-## PART 2: tables for the randomization test
+## PART 2: per gene table and matched random gene sets
 ############################################################
 
-set.seed(123)                                            # makes the random draws reproducible
-ITER <- 1999                                             # random gene sets per GO term 
-
+set.seed(123)
 gene_tbl <- G0_df_entropy_2 %>%
-  distinct(geneID, WT, KO) %>%                           # one row per gene with its WT and KO entropy
-  filter(!is.na(WT), !is.na(KO))                         # keep genes with both values (no NA/NaN)
+  distinct(geneID, WT, KO) %>%
+  filter(!is.na(WT), !is.na(KO)) %>%
+  left_join(count(distinct(filter(psi_dataKO, !is.na(psi), phenotype == "WT"), geneID, eventID), geneID, name = "n_events"), by = "geneID") %>%
+  mutate(del_entropy = KO - WT,
+         baseline = (WT + KO) / 2)
 
-stopifnot(nrow(gene_tbl) == n_distinct(gene_tbl$geneID)) # safety check: exactly one row per gene
+stopifnot(nrow(gene_tbl) == n_distinct(gene_tbl$geneID))
 
 go_tbl <- G0_df_entropy_2 %>%
-  distinct(GO_domain, GO, nb_genes, geneID) %>%          # which gene belongs to which GO term
-  semi_join(gene_tbl, by = "geneID")                     # keep only genes that passed the filter above
+  distinct(GO_domain, GO, geneID) %>%
+  semi_join(gene_tbl, by = "geneID")
 
-##########################################################
-##        PART 3: observed statistic per GO term        #
-##########################################################
-G0_df_del_entropy <- go_tbl %>%
-  left_join(gene_tbl, by = "geneID") %>%                 # attach WT and KO entropy to each gene
-  group_by(GO_domain, GO, nb_genes) %>%                  # one group per GO term
-  summarize(n_used = n(),                                # number of genes actually tested
-            WT = median(WT),                             # median WT entropy of the term
-            KO = median(KO),                             # median KO entropy of the term
-            del_entropy = KO - WT,                       # observed statistic:  median(KO) - median(WT)
-            .groups = "drop")                            # remove grouping after summarizing
+go_list <- split(go_tbl$geneID, go_tbl$GO)
+go_list <- go_list[lengths(go_list) > 50 & names(go_list) != "All"]   # terms with more than 50 tested genes
 
-############################################################
-## PART 4: null distribution and p-values
-############################################################
+# genes with entropy 0 in both WT and KO cannot change and are left out of the statistic
+gene_inf <- gene_tbl %>%
+  filter(baseline > 0) %>%
+  mutate(stratum = paste(cut(n_events, c(0, 1, 2, 3, 5, 9, Inf)),
+                         cut(baseline, c(0, quantile(baseline, c(0.25, 0.5, 0.75)), 1))))
+del_vec <- setNames(gene_inf$del_entropy, gene_inf$geneID)
+strata_genes <- split(gene_inf$geneID, gene_inf$stratum)
 
-WT_all <- gene_tbl$WT                                    # WT entropy of every gene 
-KO_all <- gene_tbl$KO                                    # KO entropy of every gene 
-N      <- nrow(gene_tbl)                                 # total number of genes to draw from
-
-pvalue <- numeric(nrow(G0_df_del_entropy))               # empty vector for p-values, one per GO term
-
-for (k in seq_len(nrow(G0_df_del_entropy))) {            # loop over GO terms
-  n_genes <- G0_df_del_entropy$n_used[k]                 # size of this term, so random sets match it
-  obs     <- G0_df_del_entropy$del_entropy[k]            # observed statistic for this term
-  
-  null_dist <- replicate(ITER, {                         # repeat the draw ITER times
-    idx <- sample.int(N, n_genes)                        # pick n_genes random genes
-    median(KO_all[idx]) - median(WT_all[idx])            # same statistic, computed on the random set
-  })                                                     # null_dist = ITER values from random gene sets
-  
-  p_greater <- (sum(null_dist >= obs) + 1) / (ITER + 1)  # share of random values >= observed (entropy higher in KO)
-  p_less    <- (sum(null_dist <= obs) + 1) / (ITER + 1)  # share of random values <= observed (entropy lower in KO)
-  pvalue[k] <- min(1, 2 * min(p_greater, p_less))        # two-sided: double the smaller tail, cap at 1
+perm_pval <- function(null, obs) min(1, (2 * min(sum(null >= obs), sum(null <= obs)) + 1) / (length(null) + 1))
+matched_null <- function(genes, B) {
+  comp <- table(gene_inf$stratum[match(genes, gene_inf$geneID)])
+  replicate(B, median(del_vec[unlist(mapply(function(s, k) sample(strata_genes[[s]], k, replace = k > length(strata_genes[[s]])), names(comp), comp, SIMPLIFY = FALSE))]))
 }
-############################################################
-## PART 5: add p-values and q-values to the table
-############################################################
-
-G0_df_del_entropy$pvalue <- pvalue                       # store p-values
-
-keep <- G0_df_del_entropy$GO != "All"                    # the "All" term has no meaningful p-value
-G0_df_del_entropy$qvalue <- NA_real_                     # start with NA for all rows
-G0_df_del_entropy$qvalue[keep] <-
-  p.adjust(G0_df_del_entropy$pvalue[keep],
-           method = "fdr")                               # Benjamini-Hochberg correction for all other terms
 
 ############################################################
-##        PART 6: select significant terms, plot          #
+## PART 3: median gene-wise change per GO term and p-value against
+## random gene sets matched for size, events per gene and baseline entropy
 ############################################################
 
-significant <- G0_df_del_entropy %>%
-  filter(GO != "All", pvalue < 0.05) %>%     # filter by p value
-  arrange(desc(abs(del_entropy)))
+G0_df_del_entropy <- data.frame()
+for (i in names(go_list)){
+  genes <- intersect(go_list[[i]], gene_inf$geneID)
+  G0_df_del_entropy <- rbind(G0_df_del_entropy, data.frame(
+    GO = i,
+    GO_domain = paste(sort(unique(go_tbl$GO_domain[go_tbl$GO == i])), collapse = ";"),
+    n_used = length(go_list[[i]]),
+    n_nonzero_entropy = length(genes),
+    WT = median(gene_tbl$WT[match(go_list[[i]], gene_tbl$geneID)]),
+    KO = median(gene_tbl$KO[match(go_list[[i]], gene_tbl$geneID)]),
+    del_entropy = median(del_vec[genes]),
+    n_perm = 5000,
+    pvalue = perm_pval(matched_null(genes, 5000), median(del_vec[genes]))))
+}
+
+# more random sets for the top terms and the terms shown in Fig 3A
+interesting_fig3A <- c("fatty acid metabolic process", "lipid metabolic process", "steroid metabolic process",
+                       "cholesterol metabolic process", "peroxisome", "monooxygenase activity", "heme binding",
+                       "mitochondrial inner membrane", "cell projection",
+                       "RNA polymerase II cis-regulatory region sequence-specific DNA binding",
+                       "DNA binding", "guanyl-nucleotide exchange factor activity")
+redo <- union(head(G0_df_del_entropy$GO[order(G0_df_del_entropy$pvalue)], 30), intersect(interesting_fig3A, G0_df_del_entropy$GO))
+for (i in redo){
+  genes <- intersect(go_list[[i]], gene_inf$geneID)
+  G0_df_del_entropy$pvalue[G0_df_del_entropy$GO == i] <- perm_pval(matched_null(genes, 50000), median(del_vec[genes]))
+  G0_df_del_entropy$n_perm[G0_df_del_entropy$GO == i] <- 50000
+}
+
+G0_df_del_entropy <- G0_df_del_entropy %>%
+  mutate(qvalue = p.adjust(pvalue, "BH"),
+         significant = qvalue < 0.05,
+         direction = ifelse(del_entropy > median(del_vec), "KO > WT (higher entropy)", "KO < WT (lower entropy)")) %>%
+  arrange(pvalue) %>%
+  bind_rows(data.frame(GO = "All", GO_domain = "All", n_used = nrow(gene_tbl), n_nonzero_entropy = length(del_vec),
+                       WT = median(gene_tbl$WT), KO = median(gene_tbl$KO), del_entropy = median(del_vec), direction = "reference"), .)
 
 write.csv(G0_df_del_entropy,
           file.path(list_dir, "del_entropy_GO_KOWT.csv"),
           row.names = FALSE)
 
-dont_want <- c("photoreceptor inner segment", "sarcoplasmic reticulum", "dendritic shaft",
-               "skeletal system development", "neuron projection morphogenesis", "axoneme",
-               "multicellular organism growth", "negative regulation of neuron differentiation",
-               "defense response to Gram-positive bacterium", "protein K48-linked ubiquitination",
-               "odorant binding",
-               "neuromuscular junction",
-               "sensory perception of pain",
-               "hippocampus development",
-               "neuron apoptotic process",
-               "single fertilization",
-               "retina development in camera-type eye",
-               "male gonad development",
-               "axonogenesis",
-               "probably mitotic spindle",
-               "probably cellular response to leukemia inhibitory factor",
-               "probably perikaryon",
-               "heparin binding",
-               "transferase activity",
-               "defense to bacterium",
-               "phagocytosis", 
-               "wnt pathway")
+############################################################
+##        PART 4: plot terms with q < 0.2                 #
+############################################################
 
-significant_plot <- significant %>%
-  filter(!(GO %in% dont_want)) %>%
-  slice_head(n = 30) %>%
-  mutate(
-    direction = factor(
-      ifelse(del_entropy >= 0, "KO > WT (higher entropy)", "KO < WT (lower entropy)"),
-      levels = c("KO > WT (higher entropy)", "KO < WT (lower entropy)")
-    ),
-    GO_label = GO %>%
-      str_replace_all("activating", "activating\n") %>%
-      str_replace_all("coupled", "coupled\n") %>%
-      fct_reorder(-log10(pvalue))
-  )
+significant_plot <- G0_df_del_entropy %>%
+  filter(GO == "All" | (qvalue < 0.2 & !GO %in% c("biological_process", "molecular_function", "cellular_component"))) %>%
+  mutate(direction = ifelse(GO == "All", "All genes", direction),
+         GO_label = paste(str_wrap(paste0(toupper(substr(GO, 1, 1)), substring(GO, 2)), 45), " (", n_nonzero_entropy, ")", sep=""))
 
-significant_plot$GO_label <- paste0(
-  toupper(substring(significant_plot$GO_label, 1, 1)),
-  substring(significant_plot$GO_label, 2)
-)
+GO_df_plot <- ggplot(significant_plot, aes(x = del_entropy, y = reorder(GO_label, del_entropy), fill = direction)) +
+  geom_vline(xintercept = 0) +
+  geom_vline(xintercept = median(del_vec), linetype = "dashed") +
+  geom_bar(stat = 'identity', color = "black", width = 0.6) +
+  scale_fill_manual(values = c("All genes" = "grey60", "KO > WT (higher entropy)" = "#0072B2", "KO < WT (lower entropy)" = "#D55E00")) +
+  labs(x = "Median gene-wise change in splicing entropy, KO - WT", y = NULL) +
+  theme_classic(base_size = 10, base_family = "Arial") +
+  theme(legend.position = "none", axis.text = element_text(colour = "black"))
 
-GO_df_plot <- ggplot(
-  significant_plot,
-  aes(x = -log10(pvalue), y = GO_label, size = n_used, color = direction)
-) +
-  geom_point(alpha = 0.85) +
-  scale_color_manual(
-    values = c(
-      "KO > WT (higher entropy)" = "#ea4371",
-      "KO < WT (lower entropy)" = "#03275a"
-    )
-  ) +
-  scale_size_continuous(name = "nb of genes", range = c(3, 10)) +
-  labs(
-    x = "-log10(p-value)",
-    y = NULL,
-    color = "Direction (KO vs WT)"
-  ) +
-  theme_bw() +
-  theme(
-    axis.ticks.y = element_blank(),
-    panel.background = element_blank(),
-    panel.grid = element_blank()
-  )
-
-ggsave(file.path(fig_dir, "4_GO_df_plot.svg"), plot = GO_df_plot, width = 6.5, height = 6)
-ggsave(file.path(fig_dir, "4_GO_df_plot.png"), plot = GO_df_plot, width = 6.5, height = 6)
+ggsave(file.path(fig_dir, "4_GO_df_plot.svg"), plot = GO_df_plot, width = 6, height = 5)
+ggsave(file.path(fig_dir, "4_GO_df_plot.png"), plot = GO_df_plot, width = 6, height = 5)
 #interesting <- c("All", "insulin receptor signaling pathway", "cellular response to insulin stimulus", "cell cycle","cholesterol metabolic process", "glucose homeostasis")
 #G0_df_entropy_table <- dplyr::select(G0_df_entropy, c(GO_domain, GO,relative_entropy, phenotype, nb_genes)) %>% distinct() %>% setNames(c("GO_domain", "GO","relative_entropy","phenotype","no_genes"))
 #delta_entropy_df <- pivot_wider(G0_df_entropy_table, names_from = phenotype, values_from = relative_entropy) %>%
